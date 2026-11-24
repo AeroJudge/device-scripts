@@ -62,7 +62,6 @@ sudo vi /var/opt/judge/settings.json
 | `language` | `en` |
 | `score_poll_timeout` | `2` |
 | `score_timeout` | `10` |
-| `seasonYear` | Entered during setup |
 
 The app release version does not select the figure season.
 
@@ -123,7 +122,7 @@ unzip -p /var/opt/judge/bin/judge.jar META-INF/MANIFEST.MF | grep Implementation
 | Area | Actions |
 |---|---|
 | Prerequisites | Requires Bullseye, 32-bit, user `judge`, and no existing AeroJudge install state. |
-| Inputs | Collects board identity and season year before installation; provisions PCB EEPROM identity. |
+| Inputs | Collects board identity before installation; provisions PCB EEPROM identity. |
 | Storage and packages | Expands the root filesystem, installs required packages, and creates settings and pilot/score directories. |
 | Application and services | Installs release assets, `judge.service`, `kiosk.service`, and `fetch_update.sh`; installs and enables `audio-hardware.service` and `volume.service`. |
 | Hardware and desktop | Installs boot configuration and wallpaper, hides the Wastebasket, and disables PackageKit update prompts. |
