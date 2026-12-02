@@ -29,11 +29,9 @@ BOOT_CONFIG_BACKUP="/boot/config.txt.before-aerojudge"
 IDENTITY_TOOL="/tmp/device_identity.sh"
 NVMEM="/sys/bus/nvmem/devices/rv3028_eeprom0/nvmem"
 DEVICE_IDENTITY=""
-SEASON_YEAR=""
 
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
-BLUE='\033[0;34m'
 RED='\033[0;31m'
 NC='\033[0m'
 
@@ -78,7 +76,7 @@ confirm_target() {
     echo -e "${RED}This script is for clean fresh installs only.${NC}"
     echo "Do not run it on legacy devices or existing deployed devices."
     echo
-    echo "Setup first asks for the board identity and the season year,"
+    echo "Setup first asks for the board identity,"
     echo "then installs without further input until it offers to reboot."
     echo
     echo "Type CONFIRM to continue:"
@@ -110,8 +108,6 @@ verify_target() {
 collect_inputs() {
     step "2/12" "Collecting build inputs"
 
-    local confirm_year
-
     curl -fsSL "$SCRIPTS_RAW_BASE_URL/device_identity.sh" -o "$IDENTITY_TOOL" \
         || fail "Could not download device_identity.sh"
 
@@ -126,33 +122,6 @@ collect_inputs() {
     # A board with an existing valid record is shown and not asked for, it cannot be replaced during setup.
     sudo bash "$IDENTITY_TOOL" write || fail "Board identity was not provisioned."
     DEVICE_IDENTITY=$(bash "$IDENTITY_TOOL" read) || fail "Board identity could not be read."
-
-    echo
-    while true; do
-        echo -e "${BLUE}Enter two digit season year, for 2026 enter 26:${NC}"
-        read -r SEASON_YEAR
-
-        if [[ ! "$SEASON_YEAR" =~ ^[2-3][0-9]$ ]]; then
-            echo "Season year must be two digits."
-            continue
-        fi
-
-        while true; do
-            read -r -p "Season year entered: $SEASON_YEAR. Is this correct? [y/n] " confirm_year
-            case "$confirm_year" in
-                [Yy]|[Yy][Ee][Ss])
-                    break 2
-                    ;;
-                [Nn]|[Nn][Oo])
-                    echo "Re-enter season year."
-                    break
-                    ;;
-                *)
-                    echo "Please answer y or n."
-                    ;;
-            esac
-        done
-    done
 
     echo
     echo -e "${GREEN}Inputs collected. Building now; no further input is needed until the reboot prompt.${NC}"
@@ -246,7 +215,6 @@ create_settings() {
     echo "  language: $language"
     echo "  score_poll_timeout: $score_poll_timeout"
     echo "  score_timeout: $score_timeout"
-    echo "  seasonYear: $SEASON_YEAR"
     echo
 
     sudo mkdir -p "$BIN_DIR" "$INSTALL_DIR/pilots/scores"
@@ -260,8 +228,7 @@ create_settings() {
   "score_http_port": $score_http_port,
   "language": "$language",
   "score_poll_timeout": $score_poll_timeout,
-  "score_timeout": $score_timeout,
-  "seasonYear": $SEASON_YEAR
+  "score_timeout": $score_timeout
 }
 EOF
 
@@ -375,7 +342,7 @@ validate_install() {
     step "11/12" "Validating installed files and services"
 
     [ -s "$BIN_DIR/judge.jar" ] || fail "$BIN_DIR/judge.jar is missing."
-    [ -s "$INSTALL_DIR/figures/en/audio/instructions.mp3" ] || fail "Figures/audio assets are missing."
+    [ -s "$INSTALL_DIR/figures/common-audio/en/roundcompleted.mp3" ] || fail "Figures/audio assets are missing."
     [ -d "$INSTALL_DIR/pilots" ] || fail "$INSTALL_DIR/pilots directory is missing."
     [ -d "$INSTALL_DIR/pilots/scores" ] || fail "$INSTALL_DIR/pilots/scores directory is missing."
     [ -s /var/opt/volume_service/volume.py ] || fail "Volume service script is missing."
