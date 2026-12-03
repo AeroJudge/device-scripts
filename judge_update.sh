@@ -29,6 +29,10 @@ MODE="$1"
 APP_RELEASE_API_URL="${AEROJUDGE_APP_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/aerojudge-device-app/releases/latest}"
 FIGURES_RELEASE_API_URL="${AEROJUDGE_FIGURES_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/latest}"
 VOLUME_RELEASE_API_URL="${AEROJUDGE_VOLUME_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/device-volume-svc/releases/latest}"
+# Boards below PCB 3.60 (no RV-3028 RTC) are sunset on this app/figures pair.
+# This protects the future EM project from being installed on legacy boards that cannot run it.
+LEGACY_APP_TAG="v26.2.0"
+LEGACY_FIGURES_TAG="v2027.0"
 SCRIPTS_RAW_BASE_URL="${AEROJUDGE_SCRIPTS_RAW_BASE_URL:-https://raw.githubusercontent.com/AeroJudge/device-scripts/main}"
 STABLE_TAG_PATTERN='^v[0-9]{2}\.[0-9]+(\.[0-9]+)?$'
 
@@ -38,6 +42,13 @@ STABLE_TAG_PATTERN='^v[0-9]{2}\.[0-9]+(\.[0-9]+)?$'
 # /home/judge/.judge_last_release.
 is_stable_release_tag() {
     echo "$1" | grep -Eq "$STABLE_TAG_PATTERN"
+}
+
+# PCB 3.60+ has the RV-3028 RTC. Same rule as clock_setup.sh and
+# device_clock.py ACCEPTED_DRIVERS. Reads sysfs only: never enables I2C or
+# loads an overlay (legacy boards use GPIO 2/3, the I2C pins, for buttons).
+is_current_board() {
+    grep -qs '^rtc-rv3028' /sys/class/rtc/rtc*/name
 }
 
 # Compare vMAJOR.MINOR release tags with an optional legacy .PATCH component.
@@ -197,7 +208,17 @@ do_download() {
 
     last_release=$(cat "$VERSION_FILE")
 
-    latest_release=$(curl --silent --fail -G "$APP_RELEASE_API_URL")
+    # Older boards request the pinned releases. A single-release response has
+    # the same format as /latest, so everything below is shared.
+    app_feed_url="$APP_RELEASE_API_URL"
+    figures_feed_url="$FIGURES_RELEASE_API_URL"
+    if ! is_current_board; then
+        echo "Board below PCB 3.60: pinned to app $LEGACY_APP_TAG and figures $LEGACY_FIGURES_TAG."
+        app_feed_url="${APP_RELEASE_API_URL%/latest}/tags/$LEGACY_APP_TAG"
+        figures_feed_url="${FIGURES_RELEASE_API_URL%/latest}/tags/$LEGACY_FIGURES_TAG"
+    fi
+
+    latest_release=$(curl --silent --fail -G "$app_feed_url")
     if [ $? -ne 0 ]; then
         echo "Error fetching app release feed (no internet?)!" >&2
         return 1
@@ -239,7 +260,7 @@ do_download() {
         # download phase: any failure removes staging before anything installs.
         download_release_asset "$latest_release" judge.jar || { rm -rf "$STAGING_DIR"; return 1; }
 
-        figures_release=$(curl --silent --fail -G "$FIGURES_RELEASE_API_URL")
+        figures_release=$(curl --silent --fail -G "$figures_feed_url")
         if [ $? -ne 0 ]; then
             echo "Error fetching figures release feed (no internet?)!" >&2
             rm -rf "$STAGING_DIR"
