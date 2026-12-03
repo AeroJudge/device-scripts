@@ -163,6 +163,8 @@ and run `sudo clock_setup.sh --staged <dir>`.
 | `AEROJUDGE_FIGURES_RELEASE_API_URL` | `https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/latest` | `figures.zip` |
 | `AEROJUDGE_VOLUME_RELEASE_API_URL` | `https://api.github.com/repos/AeroJudge/device-volume-svc/releases/latest` | `volume_service.zip` |
 
+Boards below PCB 3.60 are pinned to app `v26.2.0` and figures `v2027.0` instead of the latest releases.
+
 The app release supplies `judge.jar`; the figures and volume package releases
 supply `figures.zip` and `volume_service.zip`.
 Release tags use `vYY.MAJOR.MINOR`, for example `v26.1.0`.
