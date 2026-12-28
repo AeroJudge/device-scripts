@@ -28,7 +28,10 @@ VERSION_FILE="/home/judge/.judge_last_release"
 MODE="$1"
 APP_RELEASE_API_URL="${AEROJUDGE_APP_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/aerojudge-device-app/releases/latest}"
 FIGURES_RELEASE_API_URL="${AEROJUDGE_FIGURES_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/latest}"
-VOLUME_RELEASE_API_URL="${AEROJUDGE_VOLUME_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/device-volume-svc/releases/latest}"
+# Bullseye uses exactly this volume release. Later releases are for Trixie. Any
+# inherited AEROJUDGE_VOLUME_RELEASE_API_URL is ignored, because callers export /latest.
+VOLUME_TAG="v2.1"
+VOLUME_RELEASE_API_URL="https://api.github.com/repos/AeroJudge/device-volume-svc/releases/tags/$VOLUME_TAG"
 # Boards below PCB 3.60 (no RV-3028 RTC) are sunset on this app/figures pair.
 # This protects the future EM project from being installed on legacy boards that cannot run it.
 LEGACY_APP_TAG="v26.2.0"
@@ -271,6 +274,12 @@ do_download() {
         volume_release=$(curl --silent --fail -G "$VOLUME_RELEASE_API_URL")
         if [ $? -ne 0 ]; then
             echo "Error fetching volume release feed (no internet?)!" >&2
+            rm -rf "$STAGING_DIR"
+            return 1
+        fi
+        volume_release_tag=$(echo "$volume_release" | grep -oP '"tag_name": "\K[^"]*' | head -n 1)
+        if [ "$volume_release_tag" != "$VOLUME_TAG" ]; then
+            echo "Volume release feed returned '$volume_release_tag', expected $VOLUME_TAG!" >&2
             rm -rf "$STAGING_DIR"
             return 1
         fi
