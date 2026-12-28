@@ -1,0 +1,10 @@
+# User unit, run by the judge account's own service manager.
+# Turns the display off after 10 minutes without input, to save battery.
+# Stopping the unit keeps the screen on. It does not relight a dark screen:
+# run wlopm --on DSI-1 for that.
+# No [Install] section: the labwc autostart file starts it once per desktop session.
+[Unit]
+Description=AeroJudge idle display blanking
+
+[Service]
+ExecStart=/usr/bin/swayidle -w timeout 600 'wlopm --off DSI-1' resume 'wlopm --on DSI-1'
