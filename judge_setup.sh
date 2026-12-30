@@ -9,7 +9,9 @@ LOG_FILE="/home/judge/aerojudge-setup.log"
 SCRIPTS_RAW_BASE_URL="${AEROJUDGE_SCRIPTS_RAW_BASE_URL:-https://raw.githubusercontent.com/AeroJudge/device-scripts/main}"
 RAW_BASE_URL="${AEROJUDGE_RAW_BASE_URL:-https://raw.githubusercontent.com/AeroJudge/aerojudge-device-app/main}"
 APP_RELEASE_API_URL="${AEROJUDGE_APP_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/aerojudge-device-app/releases/latest}"
-FIGURES_RELEASE_API_URL="${AEROJUDGE_FIGURES_RELEASE_API_URL:-https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/latest}"
+# Bullseye uses exactly figures v2027.0. Later releases are for Trixie. Any inherited
+# AEROJUDGE_FIGURES_RELEASE_API_URL is ignored, because older launchers export /latest.
+FIGURES_RELEASE_API_URL="https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/tags/v2027.0"
 # Bullseye uses exactly volume v2.1. Later releases are for Trixie. Any inherited
 # AEROJUDGE_VOLUME_RELEASE_API_URL is ignored, because older launchers export /latest.
 VOLUME_RELEASE_API_URL="https://api.github.com/repos/AeroJudge/device-volume-svc/releases/tags/v2.1"

@@ -160,16 +160,16 @@ and run `sudo clock_setup.sh --staged <dir>`.
 | `AEROJUDGE_SCRIPTS_RAW_BASE_URL` | `https://raw.githubusercontent.com/AeroJudge/device-scripts/main` | Setup/maintenance scripts, config profiles, wallpaper, legacy test data |
 | `AEROJUDGE_RAW_BASE_URL` | `https://raw.githubusercontent.com/AeroJudge/aerojudge-device-app/main` | App and kiosk units/launchers |
 | `AEROJUDGE_APP_RELEASE_API_URL` | `https://api.github.com/repos/AeroJudge/aerojudge-device-app/releases/latest` | `judge.jar` and the update trigger tag |
-| `AEROJUDGE_FIGURES_RELEASE_API_URL` | `https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/latest` | `figures.zip` |
+| None. `AEROJUDGE_FIGURES_RELEASE_API_URL` is ignored. | `https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/tags/v2027.0` | `figures.zip` |
 | None. `AEROJUDGE_VOLUME_RELEASE_API_URL` is ignored. | `https://api.github.com/repos/AeroJudge/device-volume-svc/releases/tags/v2.1` | `volume_service.zip` |
 
-Boards below PCB 3.60 are pinned to app `v26.2.0` and figures `v2027.0` instead of the latest releases.
+Boards below PCB 3.60 are pinned to app `v26.2.0` instead of the latest release.
 
-Every Bullseye device uses volume release `v2.1` exactly. Later volume releases are
-for Trixie and do not work on Bullseye. `judge_setup.sh` and `judge_update.sh` both
-hold this pin, and the updater stops if the feed returns any other tag. A new
-Bullseye volume release needs a change to both files. Never return either one to
-`/releases/latest`.
+Every Bullseye device uses figures release `v2027.0` and volume release `v2.1` exactly.
+Later figures and volume releases are for Trixie and do not work on Bullseye.
+`judge_setup.sh` and `judge_update.sh` both hold these pins, and the updater stops if
+a feed returns any other tag. A new Bullseye figures or volume release needs a change
+to both files. Never return either one to `/releases/latest`.
 
 The app release supplies `judge.jar`; the figures and volume package releases
 supply `figures.zip` and `volume_service.zip`.
@@ -193,8 +193,7 @@ export AEROJUDGE_RAW_BASE_URL="https://raw.githubusercontent.com/<owner>/aerojud
 export AEROJUDGE_APP_RELEASE_API_URL="https://api.github.com/repos/<owner>/<repo>/releases/latest"
 ```
 
-The figures release setting takes the same URL form. The volume release is pinned
-and has no override.
+The figures and volume releases are pinned and have no override.
 
 To test a scripts branch, fetch and run its launcher:
 
