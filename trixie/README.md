@@ -17,6 +17,10 @@ not use this on devices in service. Bullseye devices use [SETUP.md](../SETUP.md)
 | `build_aerojudge.sh` | Device, inside the image | Fetches the current `judge_setup.sh` and runs it |
 | `judge_setup.sh` | Device | The installer. All setup decisions are here. |
 | `check-packages.sh` | Device, called by APT | Stops the package install if anything would be upgraded, downgraded or removed |
+| `package_functions.sh` | Device | Chooses, checks and unpacks packages. Shared by setup and the updater. |
+| `fetch_update.sh` | Device, installed as `/usr/local/sbin/aerojudge-update` | Fetches the current `judge_update.sh` and `package_functions.sh` and runs them |
+| `judge_update.sh` | Device, fetched at each update | The updater for app, figures and volume |
+| `aerojudge-update.service` | Device | Runs the updater as root. The application may start it, and nothing else. |
 | `aerojudge-blanking.service` | Device | Turns the display off after 10 idle minutes |
 | `config/profiles/pcb-3.61/config.txt` | Device | Boot profile. The only maintained copy for Trixie. |
 | `assets/` | Device | Desktop picture and the invisible pointer |
@@ -103,9 +107,16 @@ stops setup.
 
 A valid board identity is kept through every failure and reflash.
 
-Volume package: setup takes the newest stable release whose `package.json` lists both
-`trixie` and the exact board. If a newer release cannot be read or trusted, setup
-stops and does not fall back to an older one.
+Volume package: setup takes the newest stable release whose `package.json` lists
+`trixie` in `supportedOs` and the exact board in `supportedBoardRevisions`.
+
+Figures package: setup takes the newest stable release whose `figureFormat` the app
+supports. `v2027.0` and earlier are not accepted. Until `v2027.1` is published, a test
+copy must be transferred with the setup files, as described in
+`device-judge-app/docs/RELEASE.md`.
+
+If a newer release cannot be read or trusted, setup stops and does not fall back to an
+older one.
 
 ## Recovery and records
 
@@ -114,5 +125,8 @@ stops and does not fall back to an older one.
 - Boot files from before setup: `/boot/firmware/aerojudge-before-setup/`
 - Installed package versions: `/var/opt/judge/figures/package.json` and
   `/var/opt/volume_service/package.json`
+- Versions the updater compares with: `installed-app`, `installed-figures` and
+  `installed-volume` in `/var/lib/aerojudge-update/`
+- Log of the last update: `cat /var/lib/aerojudge-update/update.log`
 - To replace or restore the application, use `device-judge-app/docs/RELEASE.md`.
   Never run setup again on an installed card.

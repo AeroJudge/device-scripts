@@ -1,0 +1,11 @@
+# The application starts this when staff or the Event Manager ask for an update. It has no
+# [Install] section, so nothing starts it by itself. As its own service it keeps running
+# while the application restarts.
+[Unit]
+Description=AeroJudge update
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/aerojudge-update --install
+StandardOutput=truncate:/var/lib/aerojudge-update/update.log
+StandardError=inherit

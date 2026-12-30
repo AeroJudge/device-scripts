@@ -26,6 +26,8 @@ BOOT_DIR=/boot/firmware
 BOOT_BACKUP=$BOOT_DIR/aerojudge-before-setup
 AUDIO_HELPER=/usr/local/sbin/aerojudge-audio-hardware
 CLOCK_HELPER=/usr/local/sbin/aerojudge-clock
+UPDATE_HELPER=/usr/local/sbin/aerojudge-update
+UPDATE_DIR=/var/lib/aerojudge-update
 NVMEM=/sys/bus/nvmem/devices/rv3028_eeprom0/nvmem
 LABWC_SYSTEM_CONFIG=/etc/xdg/labwc/rc.xml
 CURSOR_THEME=AeroJudgeBlank
@@ -38,15 +40,17 @@ PROFILE=config/profiles/pcb-3.61/config.txt
 PROFILE_SHA256=8be407899955e146f266108166e46562d40622caaf95c05a188f37f100489f19
 
 VOLUME_RELEASES_URL="https://api.github.com/repos/AeroJudge/device-volume-svc/releases?per_page=100"
-FIGURES_RELEASE_URL="https://api.github.com/repos/AeroJudge/device-figures-pkg/releases/latest"
+FIGURES_RELEASES_URL="https://api.github.com/repos/AeroJudge/device-figures-pkg/releases?per_page=100"
 
-APP_INPUTS=(judge.jar judge.service judge.sh kiosk.service kiosk.sh)
-TRIXIE_INPUTS=(judge_setup.sh device_identity.sh clock_setup.sh device_clock.py check-packages.sh
+APP_INPUTS=(judge.jar package.json judge.service judge.sh kiosk.service kiosk.sh)
+TRIXIE_INPUTS=(judge_setup.sh package_functions.sh fetch_update.sh aerojudge-update.service
+    device_identity.sh clock_setup.sh device_clock.py check-packages.sh
     aerojudge-blanking.service "$PROFILE" assets/ajdesktop.png
     assets/AeroJudgeBlank/cursors/left_ptr)
 VOLUME_MEMBERS=(volume.py volume.service audio_hardware.sh audio-hardware.service
     tone-up.wav tone-down.wav package.json)
-RUNTIME_PACKAGES=(unzip python3-evdev alsa-utils libasound2-plugins raspi-utils-core labwc swayidle wlopm)
+RUNTIME_PACKAGES=(unzip python3-evdev alsa-utils libasound2-plugins raspi-utils-core labwc swayidle wlopm
+    i2c-tools)
 LOCKED_PACKAGES=(openjdk-25-jdk openjdk-25-jdk-headless openjdk-25-jre openjdk-25-jre-headless
     chromium chromium-common chromium-l10n)
 
@@ -533,182 +537,15 @@ check_desktop_inputs() {
 
 # ---- Prepare: release packages -----------------------------------------------
 
-# check_metadata COMPONENT DIRECTORY TAG ZIP OS BOARD
-# 0: accepted. 10: valid, but made for another OS or board. Anything else: not trustworthy.
-# Figures pass empty OS and BOARD, because they have no hardware limits.
-check_metadata() {
-    python3 -I - "$@" <<'PY'
-import hashlib, json, re, sys
-from pathlib import Path
-component, folder, tag, archive, os_name, board = sys.argv[1:]
-folder = Path(folder)
-sums = {}
-for line in (folder / 'SHA256SUMS').read_text().splitlines():
-    match = re.fullmatch(r'([0-9a-f]{64}) [ *](\S+)', line)
-    if not match or match[2] in sums:
-        sys.exit('SHA256SUMS is unreadable')
-    sums[match[2]] = match[1]
-if set(sums) != {archive, 'package.json'}:
-    sys.exit('SHA256SUMS does not list exactly %s and package.json' % archive)
-data = (folder / 'package.json').read_bytes()
-if hashlib.sha256(data).hexdigest() != sums['package.json']:
-    sys.exit('package.json does not match SHA256SUMS')
-try:
-    package = json.loads(data)
-except ValueError:
-    sys.exit('package.json is not valid JSON')
-if not isinstance(package, dict) or package.get('component') != component:
-    sys.exit('package.json is for another component')
-if 'v%s' % package.get('version') != tag:
-    sys.exit('package.json version does not match %s' % tag)
-if package.get('schema_version') != (2 if os_name else 1):
-    sys.exit('package.json schema is not supported')
-if os_name:
-    for key in ('supported_os', 'supported_board_revisions'):
-        value = package.get(key)
-        if not isinstance(value, list) or not value or not all(isinstance(v, str) and v for v in value):
-            sys.exit('package.json has no usable %s list' % key)
-    if os_name not in package['supported_os'] or board not in package['supported_board_revisions']:
-        sys.exit(10)
-PY
-}
-
-# check_archive DIRECTORY ZIP ROOT [REQUIRED-MEMBER...]
-# With members given, the archive must hold exactly those files.
-check_archive() {
-    python3 -I - "$@" <<'PY'
-import hashlib, stat, sys, zipfile
-from pathlib import Path
-folder, name, root = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-members = set(sys.argv[4:])
-digest = hashlib.sha256((folder / name).read_bytes()).hexdigest()
-if digest not in [line.split()[0] for line in (folder / 'SHA256SUMS').read_text().splitlines() if line.endswith(name)]:
-    sys.exit('%s does not match SHA256SUMS' % name)
-try:
-    archive = zipfile.ZipFile(folder / name)
-except zipfile.BadZipFile:
-    sys.exit('%s is not a readable ZIP' % name)
-seen, files = set(), set()
-for item in archive.infolist():
-    # orig_filename still shows a backslash or NUL that Python would tidy away.
-    path = item.orig_filename.rstrip('/')
-    parts = path.split('/')
-    if '\\' in path or '\0' in path or parts[0] != root or any(p in ('', '.', '..') for p in parts):
-        sys.exit('unsafe or unexpected path in %s: %r' % (name, path))
-    if path in seen:
-        sys.exit('duplicate path in %s: %s' % (name, path))
-    seen.add(path)
-    kind = stat.S_IFMT(item.external_attr >> 16)
-    if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
-        sys.exit('link or special file in %s: %s' % (name, path))
-    if not item.is_dir():
-        files.add('/'.join(parts[1:]))
-if members and files != members:
-    sys.exit('%s has missing or unexpected files: %s' % (name, ' '.join(sorted(files ^ members))))
-if 'package.json' not in files or archive.read(root + '/package.json') != (folder / 'package.json').read_bytes():
-    sys.exit('package.json inside %s differs from the separate copy' % name)
-if archive.testzip():
-    sys.exit('%s has a damaged file' % name)
-PY
-}
-
-# read_releases FILE ASSET...
-# Prints "tag url url ..." for each stable release in a GitHub release or release list.
-read_releases() {
-    as_judge python3 -I - "$@" <<'PY'
-import json, re, sys
-data = json.load(open(sys.argv[1], encoding='utf-8'))
-for release in data if isinstance(data, list) else [data]:
-    tag = release['tag_name']
-    if release['draft'] or release['prerelease'] or not re.fullmatch(r'v(0|[1-9]\d*)\.(0|[1-9]\d*)', tag):
-        continue
-    urls = {asset['name']: asset['browser_download_url'] for asset in release['assets']}
-    print(tag, *(urls.get(name, '-') for name in sys.argv[2:]))
-PY
-}
-
-# list_packages KIND ZIP URL
-# Writes "tag source source source" lines to $WORK/KIND.list. A source is a local file or
-# an address. Transferred packages, when present, are the only candidates.
-list_packages() {
-    local kind=$1 archive=$2 url=$3 local_dir=$WORK/trixie/packages/$1 list=$WORK/$1.list
-    local dir tag page=0 next name
-    : > "$list"
-    if [ -d "$local_dir" ]; then
-        for dir in "$local_dir"/*; do
-            tag=${dir##*/}
-            [[ $tag =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]] || fail "transferred $kind package folder has an invalid name: $tag"
-            for name in package.json SHA256SUMS "$archive"; do
-                [ -f "$dir/$name" ] || fail "transferred $kind package $tag is missing $name"
-            done
-            echo "$tag $dir/package.json $dir/SHA256SUMS $dir/$archive" >> "$list"
-        done
-        note "Using the transferred $kind packages"
-        return 0
-    fi
-    while [ -n "$url" ]; do
-        page=$((page + 1))
-        fetch "$url" "$DOWNLOADS/$kind-$page.json" "$DOWNLOADS/$kind-$page.headers" \
-            || fail "could not fetch the $kind release list"
-        read_releases "$DOWNLOADS/$kind-$page.json" package.json SHA256SUMS "$archive" >> "$list" \
-            || fail "the $kind release list is unreadable"
-        next=$(sed -nE 's/^[Ll]ink:.*<([^>]*)>; *rel="next".*/\1/p' "$DOWNLOADS/$kind-$page.headers")
-        [[ -z $next || $next = https://api.github.com/* ]] || fail "the $kind release list has an unexpected next page"
-        url=$next
-    done
-}
-
-# get_package_file KIND TAG SOURCE NAME
-get_package_file() {
-    local kind=$1 tag=$2 source=$3 name=$4 target=$DOWNLOADS/$1/$2/$4
-    as_judge mkdir -p "$DOWNLOADS/$kind/$tag"
-    case "$source" in
-        "$WORK"/*) as_judge tee "$target" < "$source" >/dev/null || fail "could not copy $kind $tag $name" ;;
-        https://*) fetch "$source" "$target" "$DOWNLOADS/headers" || fail "could not download $kind $tag $name" ;;
-        *) fail "$kind release $tag does not publish $name" ;;
-    esac
-}
-
-# Copies a checked package into root's directory and checks the copy, because judge could
-# have changed the original in between.
-protect_package() {
-    local kind=$1 component=$2 tag=$3 archive=$4 root=$5 os_name=$6 board=$7 name
-    shift 7
-    local from=$DOWNLOADS/$kind/$tag to=$WORK/$kind
-    as_judge_check check_archive "$from" "$archive" "$root" "$@" || fail "$kind $tag was rejected"
-    mkdir "$to"
-    for name in package.json SHA256SUMS "$archive"; do
-        cp -- "$from/$name" "$to/$name" || fail "could not stage $kind $tag"
-    done
-    check_metadata "$component" "$to" "$tag" "$archive" "$os_name" "$board" || fail "$kind $tag changed while being staged"
-    (cd "$to" && sha256sum --check --strict --quiet SHA256SUMS) || fail "$kind $tag changed while being staged"
-    note "Selected $kind $tag, $archive SHA-256 $(sha256_of "$to/$archive")"
-}
-
-# Runs one of the check functions above as judge.
-as_judge_check() {
-    as_judge bash -c "$(declare -f "$1"); \"\$@\"" check "$@"
-}
+# The package functions come from package_functions.sh, which copy_inputs loads.
 
 select_volume() {
     step "Selecting the volume package"
-    local tag metadata sums archive status selected=""
+    local tag archive
     list_packages volume volume_service.zip "$VOLUME_RELEASES_URL"
-    while read -r tag metadata sums archive <&3; do
-        # Generations 1 and 2 predate the OS declaration and are for Bullseye.
-        case "$tag" in v0.*|v1.*|v2.*) continue ;; esac
-        get_package_file volume "$tag" "$metadata" package.json
-        get_package_file volume "$tag" "$sums" SHA256SUMS
-        status=0
-        as_judge_check check_metadata device-volume-svc "$DOWNLOADS/volume/$tag" "$tag" volume_service.zip \
-            "$SUPPORTED_OS" "$BOARD_REVISION" || status=$?
-        case "$status" in
-            0) selected=$tag; break ;;
-            10) note "Volume $tag is for another OS or board" ;;
-            *) fail "volume $tag has metadata that cannot be trusted. An older release was not used in its place." ;;
-        esac
-    done 3< <(sort -t. -k1.2,1nr -k2,2nr "$WORK/volume.list")
-    [ -n "$selected" ] || fail "no volume release supports $SUPPORTED_OS on board $BOARD_REVISION"
+    choose_package volume device-volume-svc volume_service.zip "" "$SUPPORTED_OS" "$BOARD_REVISION" \
+        || fail "no volume release supports $SUPPORTED_OS on board $BOARD_REVISION"
+    read -r tag _ _ archive < "$WORK/volume.chosen"
     get_package_file volume "$tag" "$archive" volume_service.zip
     protect_package volume device-volume-svc "$tag" volume_service.zip volume_service \
         "$SUPPORTED_OS" "$BOARD_REVISION" "${VOLUME_MEMBERS[@]}"
@@ -716,16 +553,15 @@ select_volume() {
 
 select_figures() {
     step "Selecting the figures package"
-    local tag metadata sums archive
-    list_packages figures figures.zip "$FIGURES_RELEASE_URL"
-    [ "$(wc -l < "$WORK/figures.list")" -eq 1 ] || fail "exactly one stable figures package is required"
-    read -r tag metadata sums archive < "$WORK/figures.list"
-    get_package_file figures "$tag" "$metadata" package.json
-    get_package_file figures "$tag" "$sums" SHA256SUMS
+    local formats tag archive
+    formats=$(package_value "$WORK/judge-install/package.json" supportedFigureFormats) \
+        || fail "the application's package.json names no figure formats"
+    list_packages figures figures.zip "$FIGURES_RELEASES_URL"
+    choose_package figures device-figures-pkg figures.zip "" "$formats" "" \
+        || fail "no figures release works with this app"
+    read -r tag _ _ archive < "$WORK/figures.chosen"
     get_package_file figures "$tag" "$archive" figures.zip
-    as_judge_check check_metadata device-figures-pkg "$DOWNLOADS/figures/$tag" "$tag" figures.zip "" "" \
-        || fail "figures $tag was rejected"
-    protect_package figures device-figures-pkg "$tag" figures.zip figures "" ""
+    protect_package figures device-figures-pkg "$tag" figures.zip figures "$formats" ""
 }
 
 # ---- Prepare: Linux packages -------------------------------------------------
@@ -738,7 +574,7 @@ request_packages() {
 prepare_linux_packages() {
     step "Preparing Linux packages"
     local tool package
-    for tool in curl sudo runuser sha256sum python3 pgrep; do
+    for tool in curl sudo runuser sha256sum python3 pgrep nmcli; do
         command -v "$tool" >/dev/null || fail "the base image is missing $tool"
     done
     PACKAGES=()
@@ -808,29 +644,37 @@ install_application() {
 
 install_figures() {
     step "Installing the figures"
-    unzip -q "$WORK/figures/figures.zip" -d "$WORK/figures" || fail "could not extract the figures"
-    mv -- "$WORK/figures/figures" "$APP_DIR/figures" \
-        && find "$APP_DIR/figures" -type d -exec chmod 0755 {} + \
-        && find "$APP_DIR/figures" -type f -exec chmod 0644 {} + \
-        && chown -R judge:judge "$APP_DIR/figures" \
-        || fail "the figures were not installed"
+    unpack_figures || fail "could not extract the figures"
+    mv -- "$WORK/figures/figures" "$APP_DIR/figures" || fail "the figures were not installed"
 }
 
 install_volume() {
     step "Installing the volume service"
     unzip -q "$WORK/volume/volume_service.zip" -d "$WORK/volume" || fail "could not extract the volume package"
-    local from=$WORK/volume/volume_service
-    install -d -o root -g root -m 0755 "$VOLUME_DIR" \
-        && install -o root -g root -m 0755 "$from/volume.py" "$VOLUME_DIR/" \
-        && install -o root -g root -m 0644 "$from/tone-up.wav" "$from/tone-down.wav" "$from/package.json" "$VOLUME_DIR/" \
-        && install -o root -g root -m 0755 "$from/audio_hardware.sh" "$AUDIO_HELPER" \
-        && install -o root -g root -m 0644 "$from/audio-hardware.service" "$from/volume.service" /etc/systemd/system/ \
-        || fail "the volume service was not installed"
+    install_volume_files "$WORK/volume/volume_service" || fail "the volume service was not installed"
 }
 
 install_clock() {
     step "Applying the clock policy"
     bash "$WORK/trixie/clock_setup.sh" --staged "$WORK/trixie" || fail "the clock policy was not applied"
+}
+
+install_updater() {
+    step "Installing the updater"
+    local from=$WORK/trixie rule=$WORK/update-permission version
+    # The only thing judge may do: start the service, with nothing passed to it.
+    echo 'judge ALL=(root) NOPASSWD: /usr/bin/systemctl --no-block start aerojudge-update.service' > "$rule"
+    visudo -cf "$rule" >/dev/null || fail "the update permission is invalid"
+    install -o root -g root -m 0755 "$from/fetch_update.sh" "$UPDATE_HELPER" \
+        && install -o root -g root -m 0644 "$from/aerojudge-update.service" /etc/systemd/system/ \
+        && install -o root -g root -m 0440 "$rule" /etc/sudoers.d/aerojudge-update \
+        && install -d -o root -g root -m 0755 "$UPDATE_DIR" \
+        || fail "the updater was not installed"
+    # The updater compares releases with these three tags.
+    version=$(package_value "$WORK/judge-install/package.json" version) && echo "v$version" > "$UPDATE_DIR/installed-app" \
+        && version=$(package_value "$WORK/figures/package.json" version) && echo "v$version" > "$UPDATE_DIR/installed-figures" \
+        && version=$(package_value "$WORK/volume/package.json" version) && echo "v$version" > "$UPDATE_DIR/installed-volume" \
+        || fail "the installed versions were not recorded"
 }
 
 # set_ini FILE SECTION KEY=VALUE...   Changes only those keys.
@@ -880,13 +724,15 @@ install_desktop() {
 
     install -o root -g root -m 0644 "$from/aerojudge-blanking.service" /etc/systemd/user/aerojudge-blanking.service \
         && install -o judge -g judge -m 0644 "$from/assets/ajdesktop.png" "$JUDGE_HOME/ajdesktop.png" \
-        && as_judge mkdir -p "${DESKTOP_FILE%/*}" "$config/labwc" "$config/autostart" "$config/gtk-3.0" \
+        && as_judge mkdir -p "${DESKTOP_FILE%/*}" "$config/labwc" "$config/autostart" "$config/gtk-3.0" "$config/wf-panel-pi" \
         || fail "could not install the desktop files"
 
     [ -f "$DESKTOP_FILE" ] || as_judge cp -- "$DESKTOP_SEED" "$DESKTOP_FILE" || fail "could not copy $DESKTOP_SEED"
+    # notify_enable=false: no taskbar popups, such as the Wi-Fi details, over the desktop image at startup.
     set_ini "$DESKTOP_FILE" '*' "wallpaper=$JUDGE_HOME/ajdesktop.png" wallpaper_mode=stretch show_trash=0 \
         && set_ini "$config/gtk-3.0/settings.ini" Settings "gtk-cursor-theme-name=$CURSOR_THEME" \
         && set_ini "$config/autostart/pwrkey.desktop" 'Desktop Entry' Type=Application Hidden=true \
+        && set_ini "$config/wf-panel-pi/wf-panel-pi.ini" panel notify_enable=false \
         && edit_labwc_config "$config/labwc/rc.xml" "$LABWC_SYSTEM_CONFIG" "$TOUCH_SCREEN" write \
         && set_lines "$config/labwc/environment" XCURSOR_THEME= "XCURSOR_THEME=$CURSOR_THEME" \
         && set_lines "$config/labwc/autostart" '# AeroJudge' \
@@ -895,7 +741,7 @@ install_desktop() {
             'systemctl --user --no-block restart aerojudge-blanking.service' \
             'systemctl --user --no-block restart kiosk.service' \
         && as_judge chmod 0644 "$DESKTOP_FILE" "$config/gtk-3.0/settings.ini" "$config/autostart/pwrkey.desktop" \
-            "$config/labwc/rc.xml" "$config/labwc/environment" \
+            "$config/wf-panel-pi/wf-panel-pi.ini" "$config/labwc/rc.xml" "$config/labwc/environment" \
         && as_judge chmod 0755 "$config/labwc/autostart" \
         || fail "the desktop settings were not applied"
 }
@@ -934,6 +780,8 @@ validate_install() {
     check_file "$volume/audio-hardware.service" "$units/audio-hardware.service" root 644
     check_file "$volume/volume.service" "$units/volume.service" root 644
     check_file "$trixie/device_clock.py" "$CLOCK_HELPER" root 755
+    check_file "$trixie/fetch_update.sh" "$UPDATE_HELPER" root 755
+    check_file "$trixie/aerojudge-update.service" "$units/aerojudge-update.service" root 644
     check_file "$trixie/assets/ajdesktop.png" "$JUDGE_HOME/ajdesktop.png" judge 644
 
     problems=$(find "$APP_DIR" \( ! -user judge -o ! -group judge -o -type d ! -perm 0755 \) -print -quit
@@ -942,6 +790,7 @@ validate_install() {
     cmp "$WORK/figures/package.json" "$APP_DIR/figures/package.json" || fail "the installed figures version is wrong"
 
     systemd-analyze verify "$units/judge.service" "$units/audio-hardware.service" "$units/volume.service" \
+        "$units/aerojudge-update.service" \
         || fail "a system service file is invalid"
     in_session systemd-analyze --user verify /etc/systemd/user/kiosk.service /etc/systemd/user/aerojudge-blanking.service \
         || fail "a user service file is invalid"
@@ -971,6 +820,8 @@ validate_install() {
         *) fail "judge cannot read the clock status" ;;
     esac
     ! as_judge sudo -k -n /usr/bin/id -u >/dev/null 2>&1 || fail "judge can administer the device without a password"
+    as_judge sudo -n -l /usr/bin/systemctl --no-block start aerojudge-update.service >/dev/null \
+        || fail "judge cannot start an update"
 
     cmp "$trixie/$PROFILE" "$BOOT_DIR/config.txt" && cmp "$WORK/cmdline.txt" "$BOOT_DIR/cmdline.txt" \
         || fail "the installed boot files do not match"
@@ -1017,7 +868,12 @@ copy_inputs() {
         || fail "could not copy the transferred files"
     verify_inputs "$WORK/judge-install" "$AJ_APP_DIGEST" "${APP_INPUTS[@]}"
     verify_inputs "$WORK/trixie" "$AJ_TRIXIE_DIGEST" "${TRIXIE_INPUTS[@]}"
+    source "$WORK/trixie/package_functions.sh"
     bash -n "$WORK/judge-install/judge.sh" && bash -n "$WORK/judge-install/kiosk.sh" || fail "a launcher has invalid syntax"
+    # unzip may not be installed yet.
+    python3 -I -c 'import sys, zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read("BOOT-INF/classes/package.json"))' \
+        "$WORK/judge-install/judge.jar" 2>/dev/null | cmp -s - "$WORK/judge-install/package.json" \
+        || fail "package.json differs from the one inside judge.jar"
     DOWNLOADS=$(as_judge mktemp -d /var/tmp/aerojudge-download.XXXXXXXX) || fail "could not create the download folder"
 }
 
@@ -1042,6 +898,7 @@ install_all() {
     install_figures
     install_volume
     install_clock
+    install_updater
     install_desktop
     enable_services
     validate_install
